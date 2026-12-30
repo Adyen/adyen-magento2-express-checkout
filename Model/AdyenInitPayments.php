@@ -133,6 +133,10 @@ class AdyenInitPayments implements AdyenInitPaymentsInterface
         ?int $adyenCartId = null,
         ?string $adyenMaskedQuoteId = null
     ): string {
+        if (is_null($adyenCartId) && empty($adyenMaskedQuoteId)) {
+            throw $this->getCartNotFoundException($adyenMaskedQuoteId);
+        }
+
         $quoteId = $adyenCartId;
 
         // The express quote of the product page takes precedence over the active cart of the shopper

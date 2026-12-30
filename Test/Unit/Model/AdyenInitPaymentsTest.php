@@ -294,6 +294,25 @@ class AdyenInitPaymentsTest extends AbstractAdyenTestCase
         ];
     }
 
+    #[DataProvider('missingQuoteIdProvider')]
+    public function testExecuteRejectsMissingQuoteIds(?string $maskedQuoteId): void
+    {
+        $this->maskedQuoteIdToQuoteId->expects($this->never())->method('execute');
+        $this->cartRepository->expects($this->never())->method('get');
+
+        $this->expectException(NoSuchEntityException::class);
+
+        $this->adyenInitPayments->execute($this->stateData, null, $maskedQuoteId);
+    }
+
+    public static function missingQuoteIdProvider(): array
+    {
+        return [
+            'both ids are null' => [null],
+            'masked id is empty' => ['']
+        ];
+    }
+
     public function testExecuteThrowsClientException(): void
     {
         $this->quote->method('reserveOrderId')->willReturnSelf();
