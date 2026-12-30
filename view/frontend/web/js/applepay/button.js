@@ -19,6 +19,7 @@ define([
         'Adyen_ExpressCheckout/js/helpers/formatAmount',
         'Adyen_ExpressCheckout/js/helpers/getApplePayCouponError',
         'Adyen_ExpressCheckout/js/helpers/getApplePayStyles',
+        'Adyen_ExpressCheckout/js/helpers/getCartAmount',
         'Adyen_ExpressCheckout/js/helpers/getCartSubtotal',
         'Adyen_ExpressCheckout/js/helpers/getExtensionAttributes',
         'Adyen_ExpressCheckout/js/helpers/getPaymentMethod',
@@ -59,6 +60,7 @@ define([
         formatAmount,
         getApplePayCouponError,
         getApplePayStyles,
+        getCartAmount,
         getCartSubtotal,
         getExtensionAttributes,
         getPaymentMethod,
@@ -88,7 +90,9 @@ define([
                 applePayComponent: null,
                 applePayMerchantName: null,
                 isCouponChanged: false,
-                lastTotal: null
+                lastTotal: null,
+                billingAddress: null,
+                currency: null
             },
 
             toAmountString: function (val) {
@@ -263,7 +267,7 @@ define([
                 const config = configModel().getConfig();
                 const countryCode = config.countryCode === 'UK' ? 'GB' :  config.countryCode;
                 const pdpForm = getPdpForm(element);
-                const isVirtual = virtualQuoteModel().getIsVirtual();
+                const isVirtual = virtualQuoteModel().getIsVirtual(this.isProductView);
                 let currency;
                 let applepayBaseConfiguration;
                 const currentPage = getCurrentPage(this.isProductView, element);
@@ -277,10 +281,13 @@ define([
                     currency = paymentMethodExtraDetails.configuration.amount.currency;
                 }
 
+                this.currency = currency;
+
                 applepayBaseConfiguration = {
                     countryCode: countryCode,
                     currencyCode: currency,
                     totalPriceLabel: this.applePayMerchantName,
+                    totalPriceStatus: isVirtual ? 'pending' : 'final',
                     configuration: {
                         domainName: window.location.hostname,
                         merchantId: applePaymentMethod.configuration.merchantId,
@@ -293,7 +300,7 @@ define([
                                 currency
                             )
                             : currencyHelper.formatAmount(
-                                getCartSubtotal(),
+                                getCartAmount(),
                                 currency
                             ),
                         currency: currency
@@ -317,12 +324,83 @@ define([
                     ...applePayStyles
                 };
 
-                if (!isVirtual) {
+                if (isVirtual) {
+                    applepayBaseConfiguration.onPaymentMethodSelected = this.onPaymentMethodSelect.bind(this);
+                } else {
                     applepayBaseConfiguration.onShippingContactSelected = this.onShippingContactSelect.bind(this);
                     applepayBaseConfiguration.onShippingMethodSelected = this.onShippingMethodSelect.bind(this);
                 }
 
                 return applepayBaseConfiguration;
+            },
+
+            /**
+             * The tax of a virtual quote depends on the billing address, so the total stays pending until Apple Pay
+             * shares the billing contact of the selected card.
+             */
+            onPaymentMethodSelect: async function (resolve, reject, event) {
+                const contact = event && event.paymentMethod && event.paymentMethod.billingContact;
+
+                this.billingAddress = null;
+
+                try {
+                    if (contact && contact.countryCode) {
+                        const countryId = contact.countryCode.toUpperCase();
+
+                        await activateCart(this.isProductView);
+                        this.billingAddress = {
+                            countryId: countryId,
+                            region: contact.administrativeArea,
+                            regionId: getRegionId(countryId, contact.administrativeArea),
+                            postcode: contact.postalCode
+                        };
+                        resolve(await this._getVirtualUpdate());
+                        return;
+                    }
+                } catch (e) {
+                    this.billingAddress = null;
+                    console.error('Adyen ApplePay: Unable to update the total for the billing address', e);
+                }
+
+                resolve({
+                    newTotal: {
+                        type: 'pending',
+                        label: this.applePayMerchantName,
+                        amount: this._getFallbackTotal()
+                    }
+                });
+            },
+
+            _getVirtualUpdate: async function () {
+                let totals = this.billingAddress
+                    ? await setTotalsInfo({ addressInformation: { address: this.billingAddress } }, this.isProductView)
+                    : await getTotals(this.isProductView);
+
+                // The cart is charged in the currency of the sheet, which can be the base currency
+                if (totals.quote_currency_code !== this.currency && totals.base_currency_code === this.currency) {
+                    totals = {
+                        grand_total: totals.base_grand_total,
+                        subtotal: totals.base_subtotal,
+                        tax_amount: totals.base_tax_amount,
+                        discount_amount: totals.base_discount_amount
+                    };
+                }
+
+                return new Promise((resolve) => {
+                    this.afterSetTotalsInfo(totals, null, this.isProductView, resolve);
+                });
+            },
+
+            _getTotalType: function () {
+                return virtualQuoteModel().getIsVirtual(this.isProductView) && !this.billingAddress
+                    ? 'pending'
+                    : 'final';
+            },
+
+            _getFallbackTotal: function () {
+                return this.lastTotal !== null
+                    ? this.lastTotal
+                    : this.toAmountString(this.isProductView ? totalsModel().getTotal() : getCartAmount());
             },
 
             onShippingContactSelect: function (resolve, reject, event) {
@@ -475,7 +553,7 @@ define([
 
                 const update = {
                     newTotal: {
-                        type: 'final',
+                        type: this._getTotalType(),
                         label: this.applePayMerchantName,
                         amount: grandTotal
                     },
@@ -511,7 +589,7 @@ define([
                 // tax line (only if > 0.00)
                 if (Number(tax) > 0) {
                     update.newLineItems.push({
-                        type: 'final',
+                        type: this._getTotalType(),
                         label: $t('Tax'),
                         amount: tax
                     });
@@ -529,6 +607,7 @@ define([
                 this.isCouponChanged = false;
                 this.lastTotal = null;
                 this.shippingAddress = null;
+                this.billingAddress = null;
             },
 
             onCouponCodeChanged: async function (resolve, reject, event) {
@@ -571,7 +650,11 @@ define([
             },
 
             _getCouponCodeUpdate: async function () {
-                if (virtualQuoteModel().getIsVirtual() || !this.shippingAddress) {
+                if (virtualQuoteModel().getIsVirtual(this.isProductView)) {
+                    return this._getVirtualUpdate();
+                }
+
+                if (!this.shippingAddress) {
                     const totals = await getTotals(this.isProductView);
 
                     return new Promise((resolve) => {
@@ -640,17 +723,13 @@ define([
             },
 
             _onCouponCodeUpdateError: function (error, reject, couponError) {
-                const fallbackTotal = this.lastTotal !== null
-                    ? this.lastTotal
-                    : this.toAmountString(this.isProductView ? totalsModel().getTotal() : getCartSubtotal());
-
                 console.error('Adyen ApplePay: Unable to update the coupon code', error);
 
                 reject({
                     newTotal: {
-                        type: 'final',
+                        type: this._getTotalType(),
                         label: this.applePayMerchantName,
-                        amount: fallbackTotal
+                        amount: this._getFallbackTotal()
                     },
                     errors: [
                         couponError
@@ -697,7 +776,7 @@ define([
             },
 
             onAuthorized: async function (data, actions) {
-                const isVirtual = await virtualQuoteModel().getIsVirtual();
+                const isVirtual = await virtualQuoteModel().getIsVirtual(this.isProductView);
                 const event = data && data.authorizedEvent;
                 if (!event || !event.payment) {
                     console.error('Adyen ApplePay: authorizedEvent missing');

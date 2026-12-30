@@ -19,7 +19,7 @@ define([
     'Adyen_ExpressCheckout/js/actions/setTotalsInfo',
     'Adyen_ExpressCheckout/js/helpers/formatAmount',
     'Adyen_ExpressCheckout/js/helpers/formatCurrency',
-    'Adyen_ExpressCheckout/js/helpers/getCartSubtotal',
+    'Adyen_ExpressCheckout/js/helpers/getCartAmount',
     'Adyen_ExpressCheckout/js/helpers/getExtensionAttributes',
     'Adyen_ExpressCheckout/js/helpers/getGooglePayStyles',
     'Adyen_ExpressCheckout/js/helpers/getPaymentMethod',
@@ -62,7 +62,7 @@ define([
         setTotalsInfo,
         formatAmount,
         formatCurrency,
-        getCartSubtotal,
+        getCartAmount,
         getExtensionAttributes,
         getGooglePayStyles,
         getPaymentMethod,
@@ -257,7 +257,7 @@ define([
                 const googlePayStyles = getGooglePayStyles();
                 const config = configModel().getConfig();
                 const pdpForm = getPdpForm(element);
-                const isVirtual = virtualQuoteModel().getIsVirtual();
+                const isVirtual = virtualQuoteModel().getIsVirtual(this.isProductView);
                 const currentPage = getCurrentPage(this.isProductView, element);
 
                 let currency;
@@ -293,7 +293,7 @@ define([
                         totalPriceStatus: 'ESTIMATED',
                         totalPrice: this.isProductView
                             ? formatAmount(totalsModel().getTotal())
-                            : formatAmount(getCartSubtotal()),
+                            : formatAmount(getCartAmount()),
                         currencyCode: currency
                     },
                     allowedPaymentMethods: ['CARD'],
@@ -313,7 +313,16 @@ define([
                     configuration.brands = googlePaymentMethod.brands;
                 }
 
-                if (!isVirtual) {
+                if (isVirtual) {
+                    // The tax can still change with the billing address, which is only read after authorization
+                    configuration.transactionInfo.totalPriceLabel = $t('Estimated Total');
+                    configuration.transactionInfo.displayItems = [{
+                        label: $t('Estimated Total'),
+                        type: 'LINE_ITEM',
+                        price: configuration.transactionInfo.totalPrice,
+                        status: 'PENDING'
+                    }];
+                } else {
                     configuration.callbackIntents = ['SHIPPING_ADDRESS', 'SHIPPING_OPTION'];
                     configuration.paymentDataCallbacks = {
                         onPaymentDataChanged: this.onPaymentDataChanged.bind(this)
@@ -329,7 +338,7 @@ define([
 
             onPaymentDataChanged: function (data) {
                 return new Promise((resolve, reject) => {
-                    if (virtualQuoteModel().getIsVirtual()) {
+                    if (virtualQuoteModel().getIsVirtual(this.isProductView)) {
                         resolve();
                     }
 
@@ -449,7 +458,7 @@ define([
 
             handleOnSubmit: async function (state, component, actions) {
                 let self = this;
-                const isVirtual = virtualQuoteModel().getIsVirtual();
+                const isVirtual = virtualQuoteModel().getIsVirtual(this.isProductView);
                 const paymentData = component.state;
 
                 loader.startLoader();

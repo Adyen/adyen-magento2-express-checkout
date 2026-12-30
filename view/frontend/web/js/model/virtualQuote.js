@@ -10,8 +10,22 @@ define([
             isVirtual: ko.observable(false).extend({ notify: 'always' })
         },
 
-        getIsVirtual: function () {
-            return this.isVirtual();
+        /**
+         * The product page pays its own quote, every other button pays the cart. A mini cart can be opened on
+         * a product page, so each button has to ask for the quote it pays.
+         * @param {Boolean} isPdp
+         * @returns {Boolean}
+         */
+        getIsVirtual: function (isPdp) {
+            return isPdp ? this.isVirtual() : this._isCartVirtual(customerData.get('cart')());
+        },
+
+        _isCartVirtual: function (cart) {
+            const items = cart && Array.isArray(cart.items) ? cart.items : [];
+
+            return items.length > 0 && items.every(function (item) {
+                return item && (item.is_virtual === true || ['virtual', 'downloadable'].includes(item.product_type));
+            });
         },
 
         /**
@@ -67,22 +81,7 @@ define([
 
                 // Cart page compute from cart items (async)
                 self._cartReady().then(function (cart) {
-                    var items = Array.isArray(cart.items) ? cart.items : [];
-                    var allVirtual = items.length > 0 && items.every(function (item) {
-                        return item && (item.is_virtual === true || ['virtual', 'downloadable'].includes(item.product_type));
-                    });
-
-                    self.isVirtual(allVirtual);
-                    resolve(allVirtual);
-
-                    // keep it current after this first run
-                    if (!self._subscribed) {
-                        self._subscribed = true;
-                        customerData.get('cart').subscribe(function () {
-                            // fire and forget to refresh the observable
-                            self.setIsVirtual(false, null);
-                        });
-                    }
+                    resolve(self._isCartVirtual(cart));
                 });
             });
         }
