@@ -19,6 +19,7 @@ use Adyen\Payment\Helper\Vault;
 use Adyen\Payment\Helper\Requests;
 use Adyen\Payment\Test\Unit\AbstractAdyenTestCase;
 use Magento\Authorization\Model\UserContextInterface;
+use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Exception\ValidatorException;
 use Magento\Payment\Gateway\Http\ClientException;
 use Magento\Payment\Helper\Data as DataHelper;
@@ -189,6 +190,108 @@ class AdyenInitPaymentsTest extends AbstractAdyenTestCase
 
         $this->assertJson($result);
         $this->assertStringContainsString('success', $result);
+    }
+
+    /**
+     * @param int|null $cartId
+     * @param string|null $maskedId
+     * @param int|null $quoteCustomerId
+     * @param int $userType
+     * @param int|null $userId
+     * @param int $expectedQuoteId
+     */
+    #[DataProvider('quoteSelectionProvider')]
+    public function testExecuteUsesTheQuoteTheShopperPaysFor(
+        ?int $cartId,
+        ?string $maskedId,
+        ?int $quoteCustomerId,
+        int $userType,
+        ?int $userId,
+        int $expectedQuoteId
+    ): void {
+        $this->maskedQuoteIdToQuoteId->method('execute')->with('express-quote')->willReturn(42);
+        $this->userContext->method('getUserType')->willReturn($userType);
+        $this->userContext->method('getUserId')->willReturn($userId);
+
+        $this->cartRepository->expects($this->once())
+            ->method('get')
+            ->with($expectedQuoteId)
+            ->willReturn($this->quote);
+        $this->quote->method('getStoreId')->willReturn(1);
+        $this->quote->method('getReservedOrderId')->willReturn('order123');
+        $this->quote->method('__call')->willReturnMap([
+            ['getCustomerId', [], $quoteCustomerId],
+            ['getQuoteCurrencyCode', [], 'EUR'],
+            ['getSubtotalWithDiscount', [], 30.0],
+        ]);
+
+        $this->returnUrlHelper->method('getStoreReturnUrl')->willReturn('https://example.test/adyen/return');
+        $this->dataHelper->method('getMethodInstance')
+            ->willReturn($this->createMock(MethodInterface::class));
+        $this->paymentMethodsHelper->method('getRequiresLineItems')->willReturn(false);
+        $this->platformInfo->method('buildRequestHeaders')->willReturn($this->headers);
+        $this->checkoutStateDataValidator->method('getValidatedAdditionalData')
+            ->willReturn(json_decode($this->stateData, true));
+        $this->configHelper->method('getMerchantAccount')->willReturn('TestMerchant');
+        $this->transferFactory->method('create')->willReturn($this->transferMock);
+        $this->transactionPaymentClient->expects($this->once())->method('placeRequest')->willReturn([
+            ['resultCode' => 'Pending', 'action' => null],
+        ]);
+        $this->paymentResponseHandler->method('formatPaymentResponse')->willReturn(['status' => 'success']);
+
+        $result = $this->adyenInitPayments->execute($this->stateData, $cartId, $maskedId);
+
+        $this->assertStringContainsString('success', $result);
+    }
+
+    public static function quoteSelectionProvider(): array
+    {
+        $guest = UserContextInterface::USER_TYPE_GUEST;
+        $customer = UserContextInterface::USER_TYPE_CUSTOMER;
+
+        return [
+            'customer, both ids' => [7, 'express-quote', 5, $customer, 5, 42],
+            'customer, both ids of the same quote' => [42, 'express-quote', 5, $customer, 5, 42],
+            'customer, cart id only' => [7, null, 5, $customer, 5, 7],
+            'customer, empty masked id' => [7, '', 5, $customer, 5, 7],
+            'customer, masked id only' => [null, 'express-quote', 5, $customer, 5, 42],
+            'guest, both ids' => [7, 'express-quote', null, $guest, null, 42],
+            'guest, masked id only' => [null, 'express-quote', null, $guest, null, 42],
+        ];
+    }
+
+    /**
+     * @param int|null $quoteCustomerId
+     * @param int $userType
+     * @param int|null $userId
+     */
+    #[DataProvider('foreignQuoteProvider')]
+    public function testExecuteRejectsQuoteOfAnotherShopper(
+        ?int $quoteCustomerId,
+        int $userType,
+        ?int $userId
+    ): void {
+        $this->maskedQuoteIdToQuoteId->method('execute')->with('foreign-quote')->willReturn(42);
+        $this->userContext->method('getUserType')->willReturn($userType);
+        $this->userContext->method('getUserId')->willReturn($userId);
+        $this->cartRepository->method('get')->with(42)->willReturn($this->quote);
+        $this->quote->method('__call')->willReturnMap([['getCustomerId', [], $quoteCustomerId]]);
+
+        $this->quote->expects($this->never())->method('reserveOrderId');
+        $this->cartRepository->expects($this->never())->method('save');
+        $this->transactionPaymentClient->expects($this->never())->method('placeRequest');
+        $this->expectException(NoSuchEntityException::class);
+
+        $this->adyenInitPayments->execute($this->stateData, 7, 'foreign-quote');
+    }
+
+    public static function foreignQuoteProvider(): array
+    {
+        return [
+            'customer, quote of another customer' => [6, UserContextInterface::USER_TYPE_CUSTOMER, 5],
+            'customer, quote of a guest' => [null, UserContextInterface::USER_TYPE_CUSTOMER, 5],
+            'guest, quote of a customer' => [6, UserContextInterface::USER_TYPE_GUEST, null],
+        ];
     }
 
     public function testExecuteThrowsClientException(): void

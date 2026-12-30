@@ -133,17 +133,23 @@ class AdyenInitPayments implements AdyenInitPaymentsInterface
         ?int $adyenCartId = null,
         ?string $adyenMaskedQuoteId = null
     ): string {
-        if (is_null($adyenCartId)) {
+        $quoteId = $adyenCartId;
+
+        // The express quote of the product page takes precedence over the active cart of the shopper
+        if (is_null($adyenCartId) || !empty($adyenMaskedQuoteId)) {
             try {
-                $adyenCartId = $this->maskedQuoteIdToQuoteId->execute($adyenMaskedQuoteId);
+                $quoteId = (int) $this->maskedQuoteIdToQuoteId->execute($adyenMaskedQuoteId);
             } catch (NoSuchEntityException $exception) {
-                throw new NoSuchEntityException(
-                    __('Could not find a cart with ID "%masked_cart_id"', ['masked_cart_id' => $adyenMaskedQuoteId])
-                );
+                throw $this->getCartNotFoundException($adyenMaskedQuoteId);
             }
         }
 
-        $quote = $this->cartRepository->get($adyenCartId);
+        $quote = $this->cartRepository->get($quoteId);
+
+        // The active cart can only be replaced by a quote that belongs to the same shopper
+        if (!is_null($adyenCartId) && $quoteId !== $adyenCartId && !$this->isQuoteOwnedByShopper($quote)) {
+            throw $this->getCartNotFoundException($adyenMaskedQuoteId);
+        }
 
         // Reserve an order ID for the quote to obtain the reference and save the quote
         $quote->reserveOrderId();
@@ -201,6 +207,29 @@ class AdyenInitPayments implements AdyenInitPaymentsInterface
                 __('Error with payment method, please select a different payment method!')
             );
         }
+    }
+
+    /**
+     * @param Quote $quote
+     * @return bool
+     */
+    private function isQuoteOwnedByShopper(Quote $quote): bool
+    {
+        $isCustomer = $this->userContext->getUserType() === UserContextInterface::USER_TYPE_CUSTOMER;
+        $customerId = $isCustomer ? (int) $this->userContext->getUserId() : 0;
+
+        return (int) $quote->getCustomerId() === $customerId;
+    }
+
+    /**
+     * @param string|null $maskedQuoteId
+     * @return NoSuchEntityException
+     */
+    private function getCartNotFoundException(?string $maskedQuoteId): NoSuchEntityException
+    {
+        return new NoSuchEntityException(
+            __('Could not find a cart with ID "%masked_cart_id"', ['masked_cart_id' => $maskedQuoteId])
+        );
     }
 
     /**
