@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Adyen\ExpressCheckout\Plugin\CustomerData;
 
 use Adyen\Payment\Api\AdyenPaymentMethodManagementInterface;
+use Adyen\Payment\Helper\ChargedCurrency;
 use Magento\Catalog\Block\ShortcutButtons;
 use Magento\Checkout\CustomerData\Cart as Subject;
 use Magento\Checkout\Model\Session;
@@ -24,6 +25,7 @@ class Cart
 {
     public const PAYMENT_METHODS_KEY = 'adyen_payment_methods';
     public const GUEST_MASKED_ID_KEY = 'guest_masked_id';
+    public const GRAND_TOTAL_KEY = 'adyen_grand_total';
 
     /**
      * @var AdyenPaymentMethodManagementInterface
@@ -46,23 +48,31 @@ class Cart
     private $maskedQuote;
 
     /**
+     * @var ChargedCurrency
+     */
+    private $chargedCurrency;
+
+    /**
      * Cart constructor
      *
      * @param AdyenPaymentMethodManagementInterface $adyenPaymentMethodManagement
      * @param Session $checkoutSession
      * @param QuoteIdToMaskedQuoteIdInterface $maskedQuote
      * @param LayoutInterface $layout
+     * @param ChargedCurrency $chargedCurrency
      */
     public function __construct(
         AdyenPaymentMethodManagementInterface $adyenPaymentMethodManagement,
         Session $checkoutSession,
         QuoteIdToMaskedQuoteIdInterface $maskedQuote,
-        LayoutInterface $layout
+        LayoutInterface $layout,
+        ChargedCurrency $chargedCurrency
     ) {
         $this->adyenPaymentMethodManagement = $adyenPaymentMethodManagement;
         $this->checkoutSession = $checkoutSession;
         $this->maskedQuote = $maskedQuote;
         $this->layout = $layout;
+        $this->chargedCurrency = $chargedCurrency;
     }
 
     /**
@@ -84,6 +94,8 @@ class Cart
                 true
             ) : [];
         $result[self::PAYMENT_METHODS_KEY] = $paymentMethods;
+        $result[self::GRAND_TOTAL_KEY] = $quoteId ?
+            $this->chargedCurrency->getQuoteAmountCurrency($quote)->getAmount() : null;
         if ($quote &&
             !$quote->getCustomerId() &&
             $quoteId != null) {

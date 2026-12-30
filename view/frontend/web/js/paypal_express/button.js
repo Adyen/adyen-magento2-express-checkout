@@ -391,7 +391,7 @@ define([
                     });
                 },
                 onShippingAddressChange: async (data, actions, component) => {
-                    const isVirtual = virtualQuoteModel().getIsVirtual();
+                    const isVirtual = virtualQuoteModel().getIsVirtual(this.isProductView);
 
                     try {
                         if (this.isProductView) {
@@ -456,7 +456,7 @@ define([
 
                 onAuthorized: async (shopperDetails, actions) => {
                     try {
-                        const isVirtual = virtualQuoteModel().getIsVirtual();
+                        const isVirtual = virtualQuoteModel().getIsVirtual(this.isProductView);
                         const { billingAddress, shippingAddress } = await this.setupAddresses(shopperDetails);
 
                         await activateCart(this.isProductView);
