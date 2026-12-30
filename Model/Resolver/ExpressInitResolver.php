@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Adyen\ExpressCheckout\Model\Resolver;
 
+use Adyen\ExpressCheckout\Api\Data\ProductCartParamsInterface;
 use Adyen\ExpressCheckout\Api\Data\ProductCartParamsInterfaceFactory;
 use Adyen\ExpressCheckout\Model\ExpressInit;
 use Adyen\Payment\Logger\AdyenLogger;
@@ -60,13 +61,16 @@ class ExpressInitResolver implements ResolverInterface
         }
 
         $productCartParamsDecoded = json_decode($args['productCartParams'], true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($productCartParamsDecoded)) {
             throw new GraphQlInputException(__('Invalid JSON provided for "productCartParams"!'));
         }
 
         try {
             $productCartParams = $this->productCartParamsFactory->create();
-            $productCartParams->setData($productCartParamsDecoded);
+            $productCartParams->setData(array_intersect_key(
+                $productCartParamsDecoded,
+                array_flip(ProductCartParamsInterface::ALLOWED_PRODUCT_CART_PARAMS)
+            ));
 
             $adyenCartId = $args['adyenCartId'] ?? null;
             $adyenMaskedQuoteId = $args['adyenMaskedQuoteId'] ?? null;
