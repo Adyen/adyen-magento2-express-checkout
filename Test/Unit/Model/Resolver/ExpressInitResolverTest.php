@@ -17,6 +17,7 @@ use Adyen\ExpressCheckout\Model\Resolver\ExpressInitResolver;
 use Exception;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\GraphQl\Exception\GraphQlInputException;
+use Magento\Framework\GraphQl\Query\Resolver\Value;
 use Magento\Quote\Model\MaskedQuoteIdToQuoteIdInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -119,7 +120,73 @@ class ExpressInitResolverTest extends AbstractAdyenResolverTestCase
             // Simulate empty string for input field `productCartParams` and expect `GraphQlInputException`
             ['productCartParams' => ''],
             // Simulate invalid JSON object for input field `productCartParams` and expect `GraphQlInputException`
-            ['productCartParams' => '{\"product\":1562,\"qty\":\"5\",\"super_att.._invalidJSON']
+            ['productCartParams' => '{\"product\":1562,\"qty\":\"5\",\"super_att.._invalidJSON'],
+            // Simulate valid JSON which is not an object and expect `GraphQlInputException`
+            ['productCartParams' => '1562']
+        ];
+    }
+
+    /**
+     * Asserts only the supported product cart params are passed to the express init model
+     *
+     * @return void
+     * @throws Exception|\PHPUnit\Framework\MockObject\Exception
+     */
+    #[DataProvider('productCartParamsFilterDataProvider')]
+    public function testProductCartParamsAreFiltered(string $productCartParams, array $expectedData)
+    {
+        $setData = null;
+        $productCartParamsPrototypeMock = $this->createMock(ProductCartParams::class);
+        $productCartParamsPrototypeMock->method('setData')
+            ->willReturnCallback(function ($data) use (&$setData, $productCartParamsPrototypeMock) {
+                $setData = $data;
+                return $productCartParamsPrototypeMock;
+            });
+        $this->valueFactoryMock->method('create')->willReturn($this->createMock(Value::class));
+
+        $resolver = new ExpressInitResolver(
+            $this->expressInitMock,
+            $productCartParamsPrototypeMock,
+            $this->valueFactoryMock,
+            $this->maskedQuoteIdToQuoteIdMock,
+            $this->loggerMock
+        );
+        $resolver->resolve(
+            $this->fieldMock,
+            $this->contextMock,
+            $this->infoMock,
+            [],
+            ['productCartParams' => $productCartParams]
+        );
+
+        $this->assertSame($expectedData, $setData);
+    }
+
+    /**
+     * Data provider for case testProductCartParamsAreFiltered
+     *
+     * @return array[]
+     */
+    public static function productCartParamsFilterDataProvider(): array
+    {
+        return [
+            // Simulate a custom price in the input and expect it to be dropped
+            [
+                'productCartParams' => '{"product":1,"qty":1,"custom_price":1}',
+                'expectedData' => ['product' => 1, 'qty' => 1]
+            ],
+            // Simulate the supported params and expect them to be passed unchanged
+            [
+                'productCartParams' => self::SUCCESSFUL_CART_PARAMS,
+                'expectedData' => ['product' => 1562, 'qty' => '5', 'super_attribute' => ['93' => 56, '144' => 166]]
+            ],
+            // Simulate other buy request keys and expect them to be dropped
+            [
+                'productCartParams' => '{"product":1,"form_key":"abc","original_qty":100,"reset_count":true,'
+                    . '"add_to_cart_invalid_product":true,"options":{"1":"a"},"bundle_option":{"2":"3"},'
+                    . '"bundle_option_qty":{"2":"1"},"super_group":{"4":"1"},"links":["5"]}',
+                'expectedData' => ['product' => 1]
+            ]
         ];
     }
 
