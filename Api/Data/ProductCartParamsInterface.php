@@ -8,6 +8,11 @@ interface ProductCartParamsInterface
     public const PRODUCT = 'product';
     public const QTY = 'qty';
     public const SUPER_ATTRIBUTE = 'super_attribute';
+    public const ALLOWED_PRODUCT_CART_PARAMS = [
+        self::PRODUCT,
+        self::QTY,
+        self::SUPER_ATTRIBUTE
+    ];
 
     /**
      * Get Product ID
